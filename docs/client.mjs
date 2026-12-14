@@ -4,7 +4,7 @@ import { encodeFrame, encodeMessage, FrameStreamParser } from './protocol/frame.
 const request = 0x4b80;
 const response = 0x4b81;
 const options = {wireMode: 'xor', responseChecksum: 'placeholder'};
-const errors = ['成功', '应用格式或校验不符', '请在手台的应用列表按 F 进入安装页',
+const errors = ['成功', '应用格式或校验不符', '应用写入暂不可用，请松开 PTT 并退出正在运行的应用',
   '目标槽位有其他数据', '目标槽内容已变动，请刷新', 'NOR 写入或读回失败', '需要 4 MiB NOR'];
 const view = data => new DataView(data.buffer, data.byteOffset, data.byteLength);
 const nativeTag = [0x4e, 0x4c, 0x42, 0x4a]; // NLBJ in the reserved title bytes
@@ -88,7 +88,7 @@ export class AppInstaller {
 
   async command(operation, slot = 0, data = new Uint8Array()) {
     if (this.pending) throw new Error('请等待当前操作完成');
-    if (!Number.isInteger(slot) || slot < 0 || slot >= (this.version === 2 ? 48 : 16))
+    if (!Number.isInteger(slot) || slot < 0 || slot >= (this.version >= 2 ? 48 : 16))
       throw new Error('应用槽位无效');
     this.pending = true;
     this.sequence = this.sequence % 65535 + 1;
@@ -105,7 +105,7 @@ export class AppInstaller {
           const reply = packet.payload;
           if (packet.command !== response || reply.length < 8 || reply[0] !== operation || reply[1] !== slot ||
               view(reply).getUint16(2, true) !== this.sequence) continue;
-          if (![1, 2].includes(reply[5]) || view(reply).getUint16(6, true) !== 16)
+          if (![1, 2, 3].includes(reply[5]) || view(reply).getUint16(6, true) !== 16)
             throw new Error('手台应用协议版本不匹配');
           this.version = reply[5];
           return reply;
@@ -125,6 +125,8 @@ export class AppInstaller {
       clearTimeout(timer);
       this.pending = false;
     }
+    if (reply[4] === 2 && this.version < 3)
+      throw new Error('请先升级到支持 USB 直接安装的新版入口固件');
     if (reply[4]) throw new Error(errors[reply[4]] ?? `操作失败 (${reply[4]})`);
     return reply.slice(8);
   }
@@ -141,27 +143,39 @@ export class AppInstaller {
     if (!Number.isInteger(slot) || slot < 0 || slot >= 16) throw new Error('应用槽位无效');
     if (checked.boots) return this.installNative(slot, checked, previous);
     if (checked.bank !== undefined) throw new Error('请安装完整的 LBJ 应用包');
-    return this.writeRecord(slot, checked, previous);
+    const target = await this.read(slot);
+    if ((target?.checksum ?? 0) !== (previous?.checksum ?? 0)) throw new Error(errors[4]);
+    return this.writeRecord(slot, checked, target);
   }
 
   async installNative(slot, module, previous) {
-    const target = await this.read(slot);
-    if (this.version !== 2) throw new Error('LBJ 需要新版原厂 8.01.49 应用入口固件');
+    let target = await this.read(slot);
+    if (this.version < 2) throw new Error('LBJ 需要新版原厂 8.01.49 应用入口固件');
     if ((target?.checksum ?? 0) !== (previous?.checksum ?? 0)) throw new Error(errors[4]);
+    let existing = target?.bank === undefined ? undefined : {slot, record: target};
     for (let index = 0; index < 16; ++index) {
-      if (index !== slot && (await this.read(index))?.bank !== undefined)
-        throw new Error(`请选第 ${index + 1} 槽更新已安装的 LBJ 应用`);
+      if (index === slot) continue;
+      const record = await this.read(index);
+      if (record?.bank === undefined) continue;
+      if (existing) throw new Error('检测到多个 LBJ 入口，无法确定当前使用的数据区');
+      existing = {slot: index, record};
+    }
+    if (existing) {
+      slot = existing.slot;
+      target = existing.record;
     }
     const bank = target?.bank === 0 ? 1 : 0;
     const parts = [];
     for (let offset = 0; offset < module.image.length; offset += chunkSize) {
       const part = segment(module.image, offset), index = bankSlot[bank] + offset / chunkSize;
       const old = await this.read(index);
-      if (old && old.name !== part.name) throw new Error('LBJ 数据扇区已被占用');
+      if (this.version < 3 && old && old.name !== part.name)
+        throw new Error('请升级新版入口固件后直接覆盖 LBJ 数据区');
       parts.push({index, part, old});
     }
     for (const {index, part, old} of parts) {
-      if (old?.checksum !== part.checksum) await this.writeRecord(index, part, old);
+      if (!old || !part.header.every((value, i) => value === old.header[i]))
+        await this.writeRecord(index, part, old);
     }
     return this.writeRecord(slot, module.boots[bank], target);
   }
@@ -170,10 +184,10 @@ export class AppInstaller {
     const data = new Uint8Array(4 + checked.data.length);
     view(data).setUint32(0, previous?.checksum ?? 0, true);
     data.set(checked.data, 4);
-    await this.command(1, slot, data);
+    await this.command(this.version >= 3 ? 2 : 1, slot, data);
     const result = await this.read(slot);
     if (!result || !checked.header.every((value, index) => value === result.header[index]))
       throw new Error('写入后槽位校验不符');
-    return result;
+    return {...result, slot};
   }
 }

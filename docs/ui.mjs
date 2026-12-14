@@ -21,14 +21,16 @@ function render() {
   controls.file.disabled = busy;
   for (const button of document.querySelectorAll('[data-demo]')) button.disabled = busy;
   controls.install.disabled = busy || !linked || !module || slots[selected] === undefined;
-  controls.install.textContent = `${slots[selected] ? '替换' : '安装到'}第 ${selected + 1} 槽`;
+  const activeLbj = module?.boots ? slots.findIndex(slot => slot?.bank !== undefined) : -1;
+  controls.install.textContent = activeLbj >= 0 ? `更新第 ${activeLbj + 1} 槽的 LBJ`
+    : `${slots[selected] ? '替换' : '安装到'}第 ${selected + 1} 槽`;
   controls.chosen.textContent = module ? `${module.name} · ${module.data.length} B` : '还未选择应用';
   const rows = Array.from(controls.slots.children);
   if (rows.length) {
     for (const [index, row] of rows.entries()) {
       row.querySelector('input').checked = index === selected;
       row.querySelector('input').disabled = busy;
-      row.querySelector('span').textContent = slots[index]?.name ?? (slots[index] === null ? '空槽' : '待读取');
+      row.querySelector('span').textContent = slots[index]?.name ?? (slots[index] === null ? '未安装应用' : '待读取');
     }
     return;
   }
@@ -83,7 +85,7 @@ controls.file.addEventListener('change', () => run(async () => {
 }));
 for (const button of document.querySelectorAll('[data-demo]')) button.addEventListener('click', () => run(async () => {
   module = undefined;
-  const result = await fetch(`./examples/${button.dataset.demo}`);
+  const result = await fetch(`./examples/${button.dataset.demo}`, {cache: 'no-cache'});
   if (!result.ok) throw new Error('无法加载示例应用');
   module = readModule(new Uint8Array(await result.arrayBuffer()));
   controls.file.value = '';
@@ -91,8 +93,10 @@ for (const button of document.querySelectorAll('[data-demo]')) button.addEventLi
 }));
 controls.install.addEventListener('click', () => run(async () => {
   const index = selected;
-  status(`写入并复读第 ${index + 1} 槽`);
-  slots[index] = await installer.install(index, module, slots[index]);
-  status(`第 ${index + 1} 槽安装成功，已复读核对`);
+  status('正在写入并复读校验');
+  const installed = await installer.install(index, module, slots[index]);
+  selected = installed.slot;
+  slots[selected] = installed;
+  status(`第 ${selected + 1} 槽安装成功，已复读核对`);
 }));
 render();
