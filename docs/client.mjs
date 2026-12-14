@@ -8,7 +8,7 @@ const errors = ['成功', '应用格式或校验不符', '请在手台的应用�
   '目标槽位有其他数据', '目标槽内容已变动，请刷新', 'NOR 写入或读回失败', '需要 4 MiB NOR'];
 const view = data => new DataView(data.buffer, data.byteOffset, data.byteLength);
 
-function appHash(data) {
+export function appHash(data) {
   let hash = 0x811c9dc5;
   for (const byte of data) hash = Math.imul(hash ^ byte, 0x01000193);
   return hash >>> 0;

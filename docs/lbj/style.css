@@ -1,0 +1,13 @@
+select, textarea { font: inherit; color: inherit; background: white; border: 1px solid var(--border); border-radius: 6px; padding: 7px; }
+label { display: block; margin: 9px 0 4px; }
+textarea { display: block; width: 100%; resize: vertical; font-family: ui-monospace, monospace; }
+.table-wrap { overflow-x: auto; margin-top: 12px; }
+table { width: 100%; min-width: 515px; border-collapse: collapse; text-align: left; }
+th, td { padding: 8px 6px; border-bottom: 1px solid #e2ebec; }
+th { color: var(--quiet); font-weight: 650; }
+.usage { margin-top: 14px; color: var(--quiet); }
+#clock { margin-top: 10px; }
+#export-note { margin-top: 10px; color: var(--quiet); }
+.table-wrap button { padding: 4px 9px; white-space: nowrap; }
+#receiver-state { margin-top: 10px; color: var(--quiet); }
+.actions label { margin: 0; }
