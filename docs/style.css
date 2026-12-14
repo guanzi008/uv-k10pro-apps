@@ -1,0 +1,41 @@
+:root {
+  color-scheme: light;
+  font-family: system-ui, "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  color: #162329;
+  background: #eef2f3;
+  --accent: #14605a;
+  --quiet: #486067;
+  --border: #cddcde;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+main { max-width: 910px; margin: 0 auto; padding: 38px 22px 44px; }
+header { border-top: 4px solid var(--accent); padding-top: 20px; }
+h1, h2, p { margin: 0; }
+h1 { font-size: clamp(26px, 4.5vw, 42px); line-height: 1.15; letter-spacing: -.035em; }
+header p { color: var(--quiet); margin-top: 10px; }
+h2 { font-size: 18px; }
+p, label { line-height: 1.6; }
+.connection, .panel { border: 1px solid var(--border); background: #fcfdfd; border-radius: 10px; padding: 18px; }
+.connection { margin: 22px 0 14px; }
+.actions, .examples { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; margin-top: 13px; }
+button, input { font: inherit; }
+button { border: 1px solid transparent; background: var(--accent); color: white; padding: 8px 13px; border-radius: 6px; cursor: pointer; }
+button.secondary { background: #eff5f5; border-color: var(--border); color: #24474b; }
+button:disabled { opacity: .48; cursor: default; }
+:focus-visible { outline: 2px solid #0c7770; outline-offset: 3px; }
+a { color: var(--accent); text-underline-offset: 3px; }
+#status { margin-top: 12px; min-height: 1.6em; color: var(--quiet); }
+#status.error { color: #9b302b; }
+.layout { display: grid; grid-template-columns: 1.3fr 1fr; align-items: start; gap: 14px; }
+.panel-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+.slot-list { max-height: 338px; overflow-y: auto; padding: 3px; }
+.slot { display: flex; gap: 10px; align-items: center; width: 100%; border-bottom: 1px solid #e2ebec; padding: 6px 4px; }
+.slot input { accent-color: var(--accent); }
+.slot strong { flex: 0 0 45px; font-variant-numeric: tabular-nums; }
+.slot span { color: var(--quiet); overflow-wrap: anywhere; }
+.file label { display: block; margin-top: 14px; }
+#file { width: 100%; margin-top: 6px; }
+#chosen { margin: 17px 0 12px; overflow-wrap: anywhere; }
+kbd { font: inherit; border: 1px solid var(--border); border-radius: 4px; padding: 0 5px; }
+@media (max-width: 650px) { .layout { grid-template-columns: 1fr; } main { padding-top: 22px; } }

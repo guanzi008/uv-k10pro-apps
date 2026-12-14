@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>UV-K10 Pro 应用安装</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main>
+    <header>
+      <h1>UV-K10 Pro 应用安装</h1>
+      <p>原厂中文 8.01.49 扩展</p>
+    </header>
+    <section class="connection" aria-label="连接">
+      <p>手台主屏长按 8 进入应用列表，按 <kbd>F</kbd> 打开安装页，再连接机身 USB-C 数据口。</p>
+      <div class="actions">
+        <button id="connect">连接手台</button>
+        <button id="disconnect" class="secondary" disabled>断开</button>
+        <a href="https://github.com/guanzi008/uv-k10pro-apps#使用">固件与使用说明</a>
+      </div>
+      <p id="status" role="status">等待连接</p>
+    </section>
+    <div class="layout">
+      <section class="panel slots" aria-labelledby="slots-title">
+        <div class="panel-head"><h2 id="slots-title">应用槽位</h2><button id="refresh" class="secondary" disabled>刷新</button></div>
+        <div id="slots" class="slot-list" aria-label="选择安装槽位"></div>
+      </section>
+      <section class="panel file" aria-labelledby="file-title">
+        <h2 id="file-title">选择应用</h2>
+        <label for="file">本地 <code>.k10app</code> 文件</label>
+        <input id="file" type="file" accept=".k10app,application/octet-stream">
+        <div class="examples">
+          <button class="secondary" data-demo="radio-info.k10app">频率信息</button>
+          <button class="secondary" data-demo="stopwatch.k10app">秒表</button>
+        </div>
+        <p id="chosen">还未选择应用</p>
+        <button id="install" disabled>安装到选中槽位</button>
+      </section>
+    </div>
+  </main>
+  <script type="module" src="ui.mjs"></script>
+</body>
+</html>
