@@ -22,21 +22,16 @@
       <p id="status" role="status">等待连接</p>
     </section>
     <div class="layout">
-      <section class="panel slots" aria-labelledby="slots-title">
-        <div class="panel-head"><h2 id="slots-title">应用槽位</h2><button id="refresh" class="secondary" disabled>刷新</button></div>
-        <div id="slots" class="slot-list" aria-label="选择安装槽位"></div>
+      <section class="panel" aria-labelledby="installed-title">
+        <div class="panel-head"><h2 id="installed-title">已安装</h2><span id="capacity"></span></div>
+        <ul id="installed" class="app-list"></ul>
+        <button id="refresh" class="secondary" disabled>刷新应用列表</button>
       </section>
       <section class="panel file" aria-labelledby="file-title">
-        <h2 id="file-title">选择应用</h2>
-        <label for="file">本地 <code>.k10app</code> 文件</label>
-        <input id="file" type="file" accept=".k10app,application/octet-stream">
-        <div class="examples">
-          <button class="secondary" data-demo="radio-info.k10app">频率信息</button>
-          <button class="secondary" data-demo="stopwatch.k10app">秒表</button>
-          <button class="secondary" data-demo="lbj-rx.k10app">LBJ 机内接收（台架候选）</button>
-        </div>
-        <p id="chosen">还未选择应用</p>
-        <button id="install" disabled>安装到选中槽位</button>
+        <h2 id="file-title">可用应用</h2>
+        <ul id="catalog" class="app-list"></ul>
+        <label for="file">从本地安装 .k10app</label>
+        <input id="file" type="file" accept=".k10app,application/octet-stream" disabled>
       </section>
     </div>
   </main>

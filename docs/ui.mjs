@@ -3,100 +3,115 @@ import { AppInstaller, readModule } from './client.mjs';
 import { WebSerialTransport } from './protocol/transports.mjs';
 
 const get = id => document.getElementById(id);
-const controls = Object.fromEntries(['connect', 'disconnect', 'refresh', 'install', 'status', 'slots', 'file', 'chosen']
-  .map(id => [id, get(id)]));
-const slots = Array(16).fill(undefined);
-let installer, transport, selected = 0, module, busy = false;
+const appCatalog = [
+  {file: 'radio-info.k10app', name: '频率信息', title: 'Radio Info'},
+  {file: 'stopwatch.k10app', name: '秒表', title: 'Stopwatch'},
+  {file: 'lbj-rx.k10app', name: 'LBJ 机内接收', title: 'LBJ RX'},
+];
+const count = 16;
+let slots = [], installer, transport, busy = false;
 
 function status(message, error = false) {
-  controls.status.textContent = message;
-  controls.status.classList.toggle('error', error);
+  get('status').textContent = message;
+  get('status').classList.toggle('error', error);
+}
+
+function row(title, action, handler, disabled, className = '') {
+  const item = document.createElement('li');
+  const name = document.createElement('span');
+  name.textContent = title;
+  const button = document.createElement('button');
+  button.textContent = action;
+  button.className = className;
+  button.disabled = disabled;
+  button.addEventListener('click', handler);
+  item.append(name, button);
+  return item;
 }
 
 function render() {
   const linked = transport?.opened === true;
-  controls.connect.disabled = busy || linked;
-  controls.disconnect.disabled = busy || !linked;
-  controls.refresh.disabled = busy || !linked;
-  controls.file.disabled = busy;
-  for (const button of document.querySelectorAll('[data-demo]')) button.disabled = busy;
-  controls.install.disabled = busy || !linked || !module || slots[selected] === undefined;
-  const activeLbj = module?.boots ? slots.findIndex(slot => slot?.bank !== undefined) : -1;
-  controls.install.textContent = activeLbj >= 0 ? `更新第 ${activeLbj + 1} 槽的 LBJ`
-    : `${slots[selected] ? '替换' : '安装到'}第 ${selected + 1} 槽`;
-  controls.chosen.textContent = module ? `${module.name} · ${module.data.length} B` : '还未选择应用';
-  const rows = Array.from(controls.slots.children);
-  if (rows.length) {
-    for (const [index, row] of rows.entries()) {
-      row.querySelector('input').checked = index === selected;
-      row.querySelector('input').disabled = busy;
-      row.querySelector('span').textContent = slots[index]?.name ?? (slots[index] === null ? '未安装应用' : '待读取');
-    }
-    return;
+  const ready = linked && slots.length === count;
+  const installed = slots.flatMap((record, index) => record ? [{record, index}] : []);
+  const free = count - installed.length;
+  get('connect').disabled = busy || linked;
+  get('disconnect').disabled = busy || !linked;
+  get('refresh').disabled = busy || !linked;
+  get('file').disabled = busy || !ready;
+  get('capacity').textContent = ready ? `${installed.length} / ${count} 已用 · 剩余 ${free}` : '';
+  get('installed').replaceChildren(...installed.map(({record, index}) => row(
+    appCatalog.find(app => app.title === record.name)?.name ?? record.name, '删除',
+    () => run(async () => {
+      status(`正在删除 ${record.name}`);
+      await installer.remove(index, record);
+      await refresh();
+      status(`已删除 ${record.name}`);
+    }), busy || !ready || installer.version < 4, 'delete')));
+  if (!installed.length) {
+    const empty = document.createElement('li');
+    empty.className = 'empty';
+    empty.textContent = ready ? '暂无已安装应用' : '连接手台后读取应用列表';
+    get('installed').append(empty);
   }
-  for (const index of slots.keys()) {
-    const label = document.createElement('label'); label.className = 'slot';
-    const radio = document.createElement('input');
-    radio.type = 'radio'; radio.name = 'slot'; radio.value = index;
-    radio.addEventListener('change', () => { selected = index; render(); });
-    const number = document.createElement('strong'); number.textContent = String(index + 1).padStart(2, '0');
-    const title = document.createElement('span');
-    label.append(radio, number, title); controls.slots.append(label);
-  }
-  render();
+  get('catalog').replaceChildren(...appCatalog.map(app => {
+    const updating = installed.some(({record}) => record.name === app.title);
+    return row(app.name, updating ? '更新' : '安装', () => run(async () => {
+      const response = await fetch(`./examples/${app.file}`, {cache: 'no-cache'});
+      if (!response.ok) throw new Error('应用下载失败');
+      await install(new Uint8Array(await response.arrayBuffer()));
+    }), busy || !ready || (!free && !updating));
+  }));
 }
 
 async function run(action) {
   if (busy) return;
-  busy = true; render();
+  busy = true;
+  render();
   try { await action(); }
   catch (error) { status(error.message, true); }
   finally { busy = false; render(); }
 }
 
 async function refresh() {
-  slots.fill(undefined);
-  for (const index of slots.keys()) {
-    status(`读取槽位 ${index + 1} / 16`);
-    slots[index] = await installer.read(index);
-    render();
-  }
-  status('已读取 16 个槽位');
+  slots = await installer.list();
+  render();
 }
 
-controls.connect.addEventListener('click', () => run(async () => {
-  if (!navigator.serial) throw new Error('请用支持 Web Serial 的桌面 Chrome 或 Edge 打开此页面。');
-  status('选择手台串口');
+async function install(data) {
+  const module = readModule(data);
+  status(`正在写入 ${module.name}`);
+  const result = await installer.installAutomatic(module, slots);
+  await refresh();
+  status(`${module.name} ${result.updating ? '更新' : '安装'}成功`);
+}
+
+get('connect').addEventListener('click', () => run(async () => {
+  if (!navigator.serial) throw new Error('请用支持 Web Serial 的桌面 Chrome 或 Edge 打开此页面');
+  status('连接手台');
   transport = await WebSerialTransport.request();
   installer = new AppInstaller(transport);
-  try { await refresh(); }
-  catch (error) { await transport.close(); throw error; }
+  try {
+    await refresh();
+    status(installer.version >= 4 ? '已连接手台' : '已连接手台。删除应用需要新版入口固件');
+  } catch (error) {
+    await transport.close();
+    slots = [];
+    throw error;
+  }
 }));
-controls.disconnect.addEventListener('click', () => run(async () => {
-  await transport.close(); installer = undefined; transport = undefined;
-  slots.fill(undefined); status('已断开');
+get('disconnect').addEventListener('click', () => run(async () => {
+  await transport.close();
+  installer = transport = undefined;
+  slots = [];
+  status('已断开');
 }));
-controls.refresh.addEventListener('click', () => run(refresh));
-controls.file.addEventListener('change', () => run(async () => {
-  const file = controls.file.files[0];
-  module = undefined;
-  if (file) module = readModule(new Uint8Array(await file.arrayBuffer()));
-  if (module) status('应用文件校验通过');
+get('refresh').addEventListener('click', () => run(async () => {
+  await refresh();
+  status('应用列表已刷新');
 }));
-for (const button of document.querySelectorAll('[data-demo]')) button.addEventListener('click', () => run(async () => {
-  module = undefined;
-  const result = await fetch(`./examples/${button.dataset.demo}`, {cache: 'no-cache'});
-  if (!result.ok) throw new Error('无法加载示例应用');
-  module = readModule(new Uint8Array(await result.arrayBuffer()));
-  controls.file.value = '';
-  status('示例应用已载入');
-}));
-controls.install.addEventListener('click', () => run(async () => {
-  const index = selected;
-  status('正在写入并复读校验');
-  const installed = await installer.install(index, module, slots[index]);
-  selected = installed.slot;
-  slots[selected] = installed;
-  status(`第 ${selected + 1} 槽安装成功，已复读核对`);
+get('file').addEventListener('change', () => run(async () => {
+  const file = get('file').files[0];
+  get('file').value = '';
+  if (file) await install(new Uint8Array(await file.arrayBuffer()));
 }));
 render();

@@ -34,7 +34,7 @@ function readHeader(data) {
   const title = new TextDecoder().decode(name.subarray(0, end));
   const bank = title === 'LBJ RX' && nativeTag.every((byte, i) => data[23 + i] === byte) && data[27] < 2
     ? data[27] : undefined;
-  return {name: title, bank, header: data.slice(0, 32), code, fixups, length, checksum: dv.getUint32(12, true)};
+  return {name: title, bank, header: data.slice(0, 32), code, entry, fixups, length, checksum: dv.getUint32(12, true)};
 }
 
 function readRecord(data) {
@@ -105,7 +105,7 @@ export class AppInstaller {
           const reply = packet.payload;
           if (packet.command !== response || reply.length < 8 || reply[0] !== operation || reply[1] !== slot ||
               view(reply).getUint16(2, true) !== this.sequence) continue;
-          if (![1, 2, 3].includes(reply[5]) || view(reply).getUint16(6, true) !== 16)
+          if (![1, 2, 3, 4].includes(reply[5]) || view(reply).getUint16(6, true) !== 16)
             throw new Error('手台应用协议版本不匹配');
           this.version = reply[5];
           return reply;
@@ -136,6 +136,20 @@ export class AppInstaller {
     if (!data.length) return null;
     if (data.length !== 32) throw new Error('槽位回复长度不符');
     return readHeader(data);
+  }
+
+  async list() {
+    const slots = [];
+    for (let index = 0; index < 16; ++index) slots.push(await this.read(index));
+    return slots;
+  }
+
+  async installAutomatic(module, slots) {
+    let index = slots.findIndex(record => module.boots ? record?.bank !== undefined : record?.name === module.name);
+    const updating = index >= 0;
+    if (!updating) index = slots.indexOf(null);
+    if (index < 0) throw new Error('应用容量已满，请先删除一个应用');
+    return {...await this.install(index, module, slots[index]), updating};
   }
 
   async install(slot, module, previous) {
@@ -189,5 +203,29 @@ export class AppInstaller {
     if (!result || !checked.header.every((value, index) => value === result.header[index]))
       throw new Error('写入后槽位校验不符');
     return {...result, slot};
+  }
+
+  async remove(slot, previous) {
+    if (!Number.isInteger(slot) || slot < 0 || slot >= 16) throw new Error('应用位置无效');
+    const current = await this.read(slot);
+    if (this.version < 4) throw new Error('请升级到支持删除应用的新版入口固件');
+    if (!current || current.checksum !== previous.checksum) throw new Error(errors[4]);
+    await this.removeRecord(slot, current);
+    if (current.bank === undefined) return;
+    for (let index = 0; index < 16; ++index) {
+      if ((await this.read(index))?.bank !== undefined) return;
+    }
+    for (let index = 16; index < 48; ++index) {
+      const record = await this.read(index);
+      if (record && /^~LBJ(?:[0-9]|1[0-2])$/.test(record.name) && record.entry === 1 && !record.fixups)
+        await this.removeRecord(index, record);
+    }
+  }
+
+  async removeRecord(slot, record) {
+    const expected = new Uint8Array(4);
+    view(expected).setUint32(0, record.checksum, true);
+    await this.command(3, slot, expected);
+    if (await this.read(slot)) throw new Error('删除后读回失败');
   }
 }
