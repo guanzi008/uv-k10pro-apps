@@ -7,6 +7,9 @@ const options = {wireMode: 'xor', responseChecksum: 'placeholder'};
 const errors = ['成功', '应用格式或校验不符', '请在手台的应用列表按 F 进入安装页',
   '目标槽位有其他数据', '目标槽内容已变动，请刷新', 'NOR 写入或读回失败', '需要 4 MiB NOR'];
 const view = data => new DataView(data.buffer, data.byteOffset, data.byteLength);
+const nativeTag = [0x4e, 0x4c, 0x42, 0x4a]; // NLBJ in the reserved title bytes
+const chunkSize = 320;
+const bankSlot = [16, 32];
 
 export function appHash(data) {
   let hash = 0x811c9dc5;
@@ -28,11 +31,13 @@ function readHeader(data) {
       code % 2 || code < 2 || !(entry & 1) || entry >= code ||
       end < 1 || name[15] || name.subarray(0, end).some(byte => byte < 32 || byte > 126))
     throw new Error('应用格式不符');
-  return {name: new TextDecoder().decode(name.subarray(0, end)), header: data.slice(0, 32),
-    code, fixups, length, checksum: dv.getUint32(12, true)};
+  const title = new TextDecoder().decode(name.subarray(0, end));
+  const bank = title === 'LBJ RX' && nativeTag.every((byte, i) => data[23 + i] === byte) && data[27] < 2
+    ? data[27] : undefined;
+  return {name: title, bank, header: data.slice(0, 32), code, fixups, length, checksum: dv.getUint32(12, true)};
 }
 
-export function readModule(data) {
+function readRecord(data) {
   const info = readHeader(data);
   if (data.length !== info.length || appHash(data.subarray(32)) !== info.checksum)
     throw new Error('应用校验不符');
@@ -47,6 +52,33 @@ export function readModule(data) {
   return {...info, data};
 }
 
+export function readModule(data) {
+  if (!(data instanceof Uint8Array) || data.length < 16 || view(data).getUint32(0, true) !== 0x4e30314b)
+    return readRecord(data);
+  const dv = view(data);
+  const sizeA = dv.getUint16(4, true), sizeB = dv.getUint16(6, true), size = dv.getUint32(8, true);
+  if (!size || size > 4096 || (size & 1) || 16 + sizeA + sizeB + size !== data.length)
+    throw new Error('LBJ 应用包长度无效');
+  const boots = [readRecord(data.subarray(16, 16 + sizeA)), readRecord(data.subarray(16 + sizeA, 16 + sizeA + sizeB))];
+  const image = data.subarray(16 + sizeA + sizeB);
+  if (boots[0].bank !== 0 || boots[1].bank !== 1 || appHash(image) !== dv.getUint32(12, true))
+    throw new Error('LBJ 应用包校验无效');
+  return {name: boots[0].name, boots, image, data};
+}
+
+function segment(image, offset) {
+  const body = image.subarray(offset, offset + chunkSize);
+  const data = new Uint8Array(32 + body.length), dv = view(data);
+  dv.setUint32(0, 0x4130314b, true);
+  dv.setUint16(4, 1, true);
+  dv.setUint16(6, body.length, true);
+  dv.setUint16(8, 1, true);
+  dv.setUint32(12, appHash(body), true);
+  data.set(new TextEncoder().encode(`~LBJ${offset / chunkSize}`), 16);
+  data.set(body, 32);
+  return readRecord(data);
+}
+
 export class AppInstaller {
   constructor(transport) {
     this.transport = transport;
@@ -56,7 +88,8 @@ export class AppInstaller {
 
   async command(operation, slot = 0, data = new Uint8Array()) {
     if (this.pending) throw new Error('请等待当前操作完成');
-    if (!Number.isInteger(slot) || slot < 0 || slot >= 16) throw new Error('应用槽位无效');
+    if (!Number.isInteger(slot) || slot < 0 || slot >= (this.version === 2 ? 48 : 16))
+      throw new Error('应用槽位无效');
     this.pending = true;
     this.sequence = this.sequence % 65535 + 1;
     const payload = new Uint8Array(4 + data.length);
@@ -72,7 +105,9 @@ export class AppInstaller {
           const reply = packet.payload;
           if (packet.command !== response || reply.length < 8 || reply[0] !== operation || reply[1] !== slot ||
               view(reply).getUint16(2, true) !== this.sequence) continue;
-          if (reply[5] !== 1 || view(reply).getUint16(6, true) !== 16) throw new Error('手台应用协议版本不匹配');
+          if (![1, 2].includes(reply[5]) || view(reply).getUint16(6, true) !== 16)
+            throw new Error('手台应用协议版本不匹配');
+          this.version = reply[5];
           return reply;
         }
       }
@@ -103,6 +138,35 @@ export class AppInstaller {
 
   async install(slot, module, previous) {
     const checked = readModule(module.data);
+    if (!Number.isInteger(slot) || slot < 0 || slot >= 16) throw new Error('应用槽位无效');
+    if (checked.boots) return this.installNative(slot, checked, previous);
+    if (checked.bank !== undefined) throw new Error('请安装完整的 LBJ 应用包');
+    return this.writeRecord(slot, checked, previous);
+  }
+
+  async installNative(slot, module, previous) {
+    const target = await this.read(slot);
+    if (this.version !== 2) throw new Error('LBJ 需要新版原厂 8.01.49 应用入口固件');
+    if ((target?.checksum ?? 0) !== (previous?.checksum ?? 0)) throw new Error(errors[4]);
+    for (let index = 0; index < 16; ++index) {
+      if (index !== slot && (await this.read(index))?.bank !== undefined)
+        throw new Error(`请选第 ${index + 1} 槽更新已安装的 LBJ 应用`);
+    }
+    const bank = target?.bank === 0 ? 1 : 0;
+    const parts = [];
+    for (let offset = 0; offset < module.image.length; offset += chunkSize) {
+      const part = segment(module.image, offset), index = bankSlot[bank] + offset / chunkSize;
+      const old = await this.read(index);
+      if (old && old.name !== part.name) throw new Error('LBJ 数据扇区已被占用');
+      parts.push({index, part, old});
+    }
+    for (const {index, part, old} of parts) {
+      if (old?.checksum !== part.checksum) await this.writeRecord(index, part, old);
+    }
+    return this.writeRecord(slot, module.boots[bank], target);
+  }
+
+  async writeRecord(slot, checked, previous) {
     const data = new Uint8Array(4 + checked.data.length);
     view(data).setUint32(0, previous?.checksum ?? 0, true);
     data.set(checked.data, 4);
