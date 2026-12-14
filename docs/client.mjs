@@ -9,7 +9,8 @@ const errors = ['成功', '应用格式或校验不符', '应用写入暂不可�
 const view = data => new DataView(data.buffer, data.byteOffset, data.byteLength);
 const nativeTag = [0x4e, 0x4c, 0x42, 0x4a]; // NLBJ in the reserved title bytes
 const chunkSize = 320;
-const bankSlot = [16, 32];
+const bankSlot = [16, 32, 48, 80, 112];
+const bankFamily = index => index === undefined ? undefined : index >> 1;
 
 export function appHash(data) {
   let hash = 0x811c9dc5;
@@ -32,7 +33,8 @@ function readHeader(data) {
       end < 1 || name[15] || name.subarray(0, end).some(byte => byte < 32 || byte > 126))
     throw new Error('应用格式不符');
   const title = new TextDecoder().decode(name.subarray(0, end));
-  const bank = title === 'LBJ RX' && nativeTag.every((byte, i) => data[23 + i] === byte) && data[27] < 2
+  const marker = nativeTag.every((byte, i) => data[23 + i] === byte);
+  const bank = marker && ((title === 'LBJ RX' && data[27] < 2) || (title === 'LBJ K1' && (data[27] === 2 || data[27] === 3)))
     ? data[27] : undefined;
   return {name: title, bank, header: data.slice(0, 32), code, entry, fixups, length, checksum: dv.getUint32(12, true)};
 }
@@ -57,11 +59,13 @@ export function readModule(data) {
     return readRecord(data);
   const dv = view(data);
   const sizeA = dv.getUint16(4, true), sizeB = dv.getUint16(6, true), size = dv.getUint32(8, true);
-  if (!size || size > 4096 || (size & 1) || 16 + sizeA + sizeB + size !== data.length)
+  if (!size || size > 32 * chunkSize || (size & 1) || 16 + sizeA + sizeB + size !== data.length)
     throw new Error('LBJ 应用包长度无效');
   const boots = [readRecord(data.subarray(16, 16 + sizeA)), readRecord(data.subarray(16 + sizeA, 16 + sizeA + sizeB))];
   const image = data.subarray(16 + sizeA + sizeB);
-  if (boots[0].bank !== 0 || boots[1].bank !== 1 || appHash(image) !== dv.getUint32(12, true))
+  const first = boots[0].bank;
+  if ((first !== 0 && first !== 2) || boots[1].bank !== first + 1 ||
+      size > (bankSlot[first + 1] - bankSlot[first]) * chunkSize || appHash(image) !== dv.getUint32(12, true))
     throw new Error('LBJ 应用包校验无效');
   return {name: boots[0].name, boots, image, data};
 }
@@ -88,7 +92,7 @@ export class AppInstaller {
 
   async command(operation, slot = 0, data = new Uint8Array()) {
     if (this.pending) throw new Error('请等待当前操作完成');
-    if (!Number.isInteger(slot) || slot < 0 || slot >= (this.version >= 2 ? 48 : 16))
+    if (!Number.isInteger(slot) || slot < 0 || slot >= (this.version >= 5 ? 112 : this.version >= 2 ? 48 : 16))
       throw new Error('应用槽位无效');
     this.pending = true;
     this.sequence = this.sequence % 65535 + 1;
@@ -105,7 +109,7 @@ export class AppInstaller {
           const reply = packet.payload;
           if (packet.command !== response || reply.length < 8 || reply[0] !== operation || reply[1] !== slot ||
               view(reply).getUint16(2, true) !== this.sequence) continue;
-          if (![1, 2, 3, 4].includes(reply[5]) || view(reply).getUint16(6, true) !== 16)
+          if (![1, 2, 3, 4, 5].includes(reply[5]) || view(reply).getUint16(6, true) !== 16)
             throw new Error('手台应用协议版本不匹配');
           this.version = reply[5];
           return reply;
@@ -145,7 +149,8 @@ export class AppInstaller {
   }
 
   async installAutomatic(module, slots) {
-    let index = slots.findIndex(record => module.boots ? record?.bank !== undefined : record?.name === module.name);
+    let index = slots.findIndex(record => module.boots ? bankFamily(record?.bank) === bankFamily(module.boots[0].bank)
+      : record?.name === module.name);
     const updating = index >= 0;
     if (!updating) index = slots.indexOf(null);
     if (index < 0) throw new Error('应用容量已满，请先删除一个应用');
@@ -165,12 +170,15 @@ export class AppInstaller {
   async installNative(slot, module, previous) {
     let target = await this.read(slot);
     if (this.version < 2) throw new Error('LBJ 需要新版原厂 8.01.49 应用入口固件');
+    const first = module.boots[0].bank;
+    if (first === 2 && this.version < 5) throw new Error('K1 移植版需要新版应用入口固件');
+    const family = bankFamily(first);
     if ((target?.checksum ?? 0) !== (previous?.checksum ?? 0)) throw new Error(errors[4]);
-    let existing = target?.bank === undefined ? undefined : {slot, record: target};
+    let existing = bankFamily(target?.bank) === family ? {slot, record: target} : undefined;
     for (let index = 0; index < 16; ++index) {
       if (index === slot) continue;
       const record = await this.read(index);
-      if (record?.bank === undefined) continue;
+      if (bankFamily(record?.bank) !== family) continue;
       if (existing) throw new Error('检测到多个 LBJ 入口，无法确定当前使用的数据区');
       existing = {slot: index, record};
     }
@@ -178,7 +186,7 @@ export class AppInstaller {
       slot = existing.slot;
       target = existing.record;
     }
-    const bank = target?.bank === 0 ? 1 : 0;
+    const bank = target?.bank === first ? first + 1 : first;
     const parts = [];
     for (let offset = 0; offset < module.image.length; offset += chunkSize) {
       const part = segment(module.image, offset), index = bankSlot[bank] + offset / chunkSize;
@@ -191,7 +199,7 @@ export class AppInstaller {
       if (!old || !part.header.every((value, i) => value === old.header[i]))
         await this.writeRecord(index, part, old);
     }
-    return this.writeRecord(slot, module.boots[bank], target);
+    return this.writeRecord(slot, module.boots[bank - first], target);
   }
 
   async writeRecord(slot, checked, previous) {
@@ -212,12 +220,12 @@ export class AppInstaller {
     if (!current || current.checksum !== previous.checksum) throw new Error(errors[4]);
     await this.removeRecord(slot, current);
     if (current.bank === undefined) return;
-    for (let index = 0; index < 16; ++index) {
-      if ((await this.read(index))?.bank !== undefined) return;
-    }
-    for (let index = 16; index < 48; ++index) {
+    const family = bankFamily(current.bank);
+    for (let index = 0; index < 16; ++index)
+      if (bankFamily((await this.read(index))?.bank) === family) return;
+    for (let index = bankSlot[family * 2]; index < bankSlot[family * 2 + 2]; ++index) {
       const record = await this.read(index);
-      if (record && /^~LBJ(?:[0-9]|1[0-2])$/.test(record.name) && record.entry === 1 && !record.fixups)
+      if (record && /^~LBJ(?:[0-9]|[12][0-9]|3[01])$/.test(record.name) && record.entry === 1 && !record.fixups)
         await this.removeRecord(index, record);
     }
   }
