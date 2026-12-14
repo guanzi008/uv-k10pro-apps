@@ -11,6 +11,6 @@
 3. 连接机身 USB-C。在网页连接手台，选择 `.k10app` 文件和槽位，点安装。
 4. 安装后可拔掉 USB。手台按 `EXIT` 回应用列表，选中应用按 `MENU`。
 
-网页提供频率信息、秒表和 LBJ 机内接收台架候选。新版入口固件可以通过原有 352 B 单帧协议分块安装 LBJ 应用包。手台独立运行应用，接收及解码过程无需串口。机内解析显示来自 BK4829 FIFO 模型的合成测试结果，821.2375 MHz 射频前端仍待 UV-K10 Pro 实机验证。[LBJ 报文定义](https://github.com/adswill/OnAir-SDR/blob/main/docs/railway.md)
+网页提供频率信息、秒表和 LBJ 机内接收台架候选。新版入口固件可以通过原有 352 B 单帧协议分块安装 LBJ 应用包。已经安装过 LBJ 的手台可在原槽位更新。LBJ 在机内启动独立接收与解码，运行期间保持背光。界面与解码通过 BK4829 FIFO 模型回放，821.2375 MHz 射频前端仍待 UV-K10 Pro 实机验证。[LBJ 报文定义](https://github.com/adswill/OnAir-SDR/blob/main/docs/railway.md)
 
 本仓库发布上位机源码和自制应用，`docs/` 是网站入口。
