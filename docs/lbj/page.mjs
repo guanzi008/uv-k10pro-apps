@@ -86,7 +86,7 @@ file.addEventListener('change', () => {
 input.addEventListener('input', () => { file.value = ''; });
 el('demo').addEventListener('click', () => {
   file.value = '';
-  input.value = '48202 124 08732\n48203 098 -08691';
+  input.value = '48202 124 08732\n48203 098-08691';
   format.value = 'text';
   render(parseDecoderText(input.value), '合成示例');
 });

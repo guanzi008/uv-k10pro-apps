@@ -55,10 +55,11 @@ function fixtureWav(bits, rate = 16000) {
 }
 
 test('numeric LBJ reports keep the sign and display undecoded fields as absent', () => {
-  const [a, b] = parseDecoderText('48202 124 08732\nPOCSAG1200: Address: 1234000 Function: 0 Numeric: 48203    -08691');
+  const [a, b, c] = parseDecoderText('48202 124 08732\nPOCSAG1200: Address: 1234000 Function: 0 Numeric: 48203    -08691\n48203 098-08691');
   assert.equal(a.train, '48202'); assert.equal(a.direction, 'up');
   assert.equal(a.mileageTenths, 8732); assert.equal(a.speedKmh, 124);
   assert.equal(b.mileageTenths, -8691); assert.equal(b.speedKmh, null);
+  assert.equal(c.mileageTenths, -8691); assert.equal(c.speedKmh, 98); assert.equal(c.direction, 'down');
   assert.deepEqual(parseDecoderText('POCSAG1200: Address: 1234008 Function: 0 Numeric: 01245'), [
     {kind: 'clock', clock: '12:45', source: 'text', corrected: null},
   ]);
